@@ -1,0 +1,130 @@
+import math
+import random
+import pygame
+
+ROAD_LEN, ROAD_W = 40.0, 8.0     # metres
+PPM = 25                         # pixels per metre
+DT = 0.05                        # seconds per step
+WHEELBASE = 2.5
+MAX_STEER = 0.5                  # radians
+SPEED = 3.0                      # constant speed for now
+
+
+def new_run():
+    car = {"x": 2.0, "y": 4.0, "th": 0.0, "v": SPEED}
+    obstacles = [
+        {"kind": "pothole", "x": random.uniform(10, 16), "y": random.uniform(3, 5), "r": random.uniform(0.7, 1.0)},
+        {"kind": "speedbreaker", "x": random.uniform(18, 24),"y": ROAD_W / 2, "w": random.uniform(0.4, 0.9),"h": ROAD_W},
+        {"kind": "stalled", "x": 24.0, "y": random.uniform(2.8, 4.0), "w": 4.0, "h": 1.8, "vx": 1.0,"stop_x": random.uniform(30, 35)},
+    ]
+    return car, obstacles
+
+
+def update_obstacles(obstacles):
+    for i in obstacles:
+        if i.get("vx", 0) > 0:
+            i["x"] += i["vx"] * DT
+            if i["x"] >= i["stop_x"]:
+                i["x"] = i["stop_x"]
+                i["vx"] = 0.0
+
+
+
+def step(car, obstacles):
+    #replace with real planner later
+    update_obstacles(obstacles)
+    target_y = 4.0
+    for i in obstacles:
+        if i["kind"] == "speedbreaker":
+            continue                      
+        half = i["r"] if i["kind"] == "pothole" else i["h"] / 2
+        reach = 0 if i["kind"] == "pothole" else i["w"] / 2
+        ahead = i["x"] - car["x"]
+        if -3< ahead < 6 + reach and abs(i["y"] - 4.0) < half + 1.5:
+            if i["y"] < 4.0:
+                target_y = i["y"] + half + 1.4     
+            else:
+                target_y = i["y"] - half - 1.4
+            target_y = max(1.4, min(6.6, target_y))    
+    target_v = SPEED
+    for i in obstacles:
+        if i["kind"] == "speedbreaker":
+            gap = i["x"] - car["x"]
+            if -1.5 < gap < 4:
+                target_v = 1.75
+                
+
+    if car["v"] < target_v:             
+        car["v"] = min(target_v, car["v"] + 2.0 * DT)
+    else:                         
+        car["v"] = max(target_v, car["v"] - 3.0 * DT)
+
+    steer = 0.8 * (target_y - car["y"]) - 1.5 * car["th"]
+    steer = max(-MAX_STEER, min(MAX_STEER, steer))
+
+    # bicycle model
+    car["x"] += car["v"] * math.cos(car["th"]) * DT
+    car["y"] += car["v"] * math.sin(car["th"]) * DT
+    car["th"] += car["v"] / WHEELBASE * math.tan(steer) * DT
+
+    for i in obstacles:
+        if i["kind"] == "stalled" and distance_to(i, car["x"], car["y"]) < 1.0:
+            return "crashed"
+    if car["x"] > ROAD_LEN - 2:
+        return "goal"
+    return "running"
+
+
+def draw(screen, car, obstacles, status):
+    screen.fill((30, 30, 34))
+    pygame.draw.rect(screen, (70, 70, 75), (0, 0, int(ROAD_LEN * PPM), int(ROAD_W * PPM)))
+    for i in obstacles:
+        draw_obstacle(screen, i)
+    pygame.draw.circle(screen, (240, 240, 240),
+                       (int(car["x"] * PPM), int(car["y"] * PPM)), int(0.9 * PPM))
+    pygame.draw.circle(screen, (255, 0, 0),        
+                       (int((car["x"] + math.cos(car["th"])) * PPM),
+                        int((car["y"] + math.sin(car["th"])) * PPM)), 4)
+    font = pygame.font.SysFont("arial", 15)
+    screen.blit(font.render(f"{status}  v={car['v']:.1f} m/s   (R = new layout)", True, (235, 235, 235)), (8, 28))
+    pygame.display.flip()
+
+def draw_obstacle(screen, i):
+    if i["kind"] == "pothole":
+        centre = (int(i["x"] * PPM), int(i["y"] * PPM))
+        pygame.draw.circle(screen, (25, 25, 25), centre, int(i["r"] * PPM))
+    else:
+        colour = (230, 190, 40) if i["kind"] == "speedbreaker" else (190, 60, 60)
+        rect = pygame.Rect((i["x"] - i["w"] / 2) * PPM, (i["y"] - i["h"] / 2) * PPM,
+                           i["w"] * PPM, i["h"] * PPM)
+        pygame.draw.rect(screen, colour, rect)
+
+def distance_to(i, px, py):
+    if i["kind"] == "pothole":
+        return math.hypot(px - i["x"], py - i["y"]) - i["r"]
+    dx = max(abs(px - i["x"]) - i["w"] / 2, 0)
+    dy = max(abs(py - i["y"]) - i["h"] / 2, 0)
+    return math.hypot(dx, dy)
+
+
+def main():
+    pygame.init()
+    screen = pygame.display.set_mode((int(ROAD_LEN * PPM), int(ROAD_W * PPM)))
+    clock = pygame.time.Clock()
+    car, obstacles = new_run()
+    status, running = "running", True
+    while running:
+        for i in pygame.event.get():
+            if i.type == pygame.QUIT:
+                running = False
+            elif i.type == pygame.KEYDOWN and i.key == pygame.K_r:
+                car, obstacles = new_run()
+                status = "running"
+        if status == "running":
+            status = step(car, obstacles)
+        draw(screen, car, obstacles, status)
+        clock.tick(20)
+    pygame.quit()
+
+
+main()
